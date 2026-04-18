@@ -8,6 +8,7 @@
 # pyttsx3>=2.90
 
 # 高清版本（最佳体验）：
+plotly>=5.14.0
 pyecharts>=1.9.0
 matplotlib>=3.5.0
 pyttsx3>=2.90
@@ -16,4 +17,4 @@ pyttsx3>=2.90
 # pyinstaller>=5.0
 
 # 一键安装高清版依赖：
-# pip install pyecharts matplotlib pyttsx3
+# pip install plotly pyecharts matplotlib pyttsx3

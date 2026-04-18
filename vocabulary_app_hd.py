@@ -16,6 +16,17 @@ import threading
 import webbrowser
 import os
 
+# 尝试导入 plotly（优先使用，支持交互式缩放和悬停详情）
+try:
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+    import plotly.io as pio
+    PLOTLY_AVAILABLE = True
+except ImportError:
+    PLOTLY_AVAILABLE = False
+    print("提示：未安装 plotly，将尝试使用 pyecharts")
+    print("安装方法: pip install plotly")
+
 # 尝试导入 pyecharts
 try:
     from pyecharts import options as opts
@@ -24,8 +35,9 @@ try:
     ECHARTS_AVAILABLE = True
 except ImportError:
     ECHARTS_AVAILABLE = False
-    print("提示：未安装 pyecharts，将使用 matplotlib")
-    print("安装方法: pip install pyecharts")
+    if not PLOTLY_AVAILABLE:
+        print("提示：未安装 pyecharts，将使用 matplotlib")
+        print("安装方法: pip install pyecharts")
 
 # 尝试导入 matplotlib（备用）
 try:
@@ -362,13 +374,16 @@ class VocabularyApp:
                   width=25).pack(pady=10)
         
         # 右侧：图表
-        if (ECHARTS_AVAILABLE or MATPLOTLIB_AVAILABLE) and total_words > 0:
+        if (PLOTLY_AVAILABLE or ECHARTS_AVAILABLE or MATPLOTLIB_AVAILABLE) and total_words > 0:
             right_frame = ttk.Frame(main_paned, padding="20")
             main_paned.add(right_frame, weight=2)
             
             ttk.Label(right_frame, text="学习数据分析", style='Subtitle.TLabel').pack(pady=15)
             
-            if ECHARTS_AVAILABLE:
+            if PLOTLY_AVAILABLE:
+                # 优先使用 Plotly（支持交互式缩放和悬停详情）
+                self.create_plotly_dashboard(right_frame, conn)
+            elif ECHARTS_AVAILABLE:
                 # 不关闭连接，传递给图表函数使用
                 self.create_echarts_dashboard(right_frame, conn)
             else:
@@ -387,6 +402,443 @@ class VocabularyApp:
         ttk.Label(card, text=icon, font=('Segoe UI Emoji', 32)).pack(pady=10)
         ttk.Label(card, text=str(value), font=('Microsoft YaHei UI', 36, 'bold')).pack()
         ttk.Label(card, text=title, font=('Microsoft YaHei UI', 12)).pack(pady=5)
+
+    def create_plotly_dashboard(self, parent, conn):
+        """创建 Plotly 交互式图表仪表板（支持缩放和悬停详情）"""
+        chart_frame = ttk.Frame(parent)
+        chart_frame.pack(fill="both", expand=True)
+        
+        btn_frame = ttk.Frame(chart_frame)
+        btn_frame.pack(fill="x", pady=10)
+        
+        ttk.Label(btn_frame, text="选择图表类型:", font=('Microsoft YaHei UI', 11)).pack(side="left", padx=10)
+        
+        def show_chart(chart_type):
+            self.show_plotly_chart(chart_type)
+        
+        ttk.Button(btn_frame, text="🍰 掌握度分布", 
+                  command=lambda: show_chart("pie")).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="📊 复习计划", 
+                  command=lambda: show_chart("bar")).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="📈 学习趋势", 
+                  command=lambda: show_chart("line")).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="🎨 综合仪表盘", 
+                  command=lambda: show_chart("dashboard"), style='Accent.TButton').pack(side="left", padx=5)
+        
+        self.chart_display_frame = ttk.Frame(chart_frame)
+        self.chart_display_frame.pack(fill="both", expand=True, pady=10)
+        
+        info_text = """
+        📊 Plotly 交互式数据可视化
+        
+        ✨ 特点：
+        • 鼠标悬停显示详细数据
+        • 滚轮缩放查看细节
+        • 拖拽平移浏览数据
+        • 一键导出为图片
+        • 支持数据视图查看
+        
+        💡 使用方法：
+        点击上方按钮生成交互式图表
+        图表将在浏览器中打开
+        """
+        
+        ttk.Label(self.chart_display_frame, text=info_text, font=('Microsoft YaHei UI', 11), 
+                 justify="left").pack(pady=20)
+    
+    def show_plotly_chart(self, chart_type):
+        """生成并显示 Plotly 交互式图表"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        
+        if chart_type == "pie":
+            self.create_plotly_pie_chart(cursor)
+        elif chart_type == "bar":
+            self.create_plotly_bar_chart(cursor)
+        elif chart_type == "line":
+            self.create_plotly_line_chart(cursor)
+        elif chart_type == "dashboard":
+            self.create_plotly_dashboard_all(cursor)
+        
+        conn.close()
+    
+    def create_plotly_pie_chart(self, cursor):
+        """创建 Plotly 饼图 - 掌握度分布（交互式）"""
+        cursor.execute("""
+            SELECT mastery_level, COUNT(*) 
+            FROM user_word_progress 
+            WHERE user_id=? 
+            GROUP BY mastery_level
+        """, (self.current_user['id'],))
+        mastery_data = cursor.fetchall()
+        
+        if not mastery_data:
+            messagebox.showinfo("提示", "暂无数据")
+            return
+        
+        mastery_names = {0: '未学', 1: '学习中', 2: '已掌握'}
+        labels = [mastery_names.get(level, '未知') for level, _ in mastery_data]
+        values = [count for _, count in mastery_data]
+        colors = ['#ff6b6b', '#4ecdc4', '#45b7d1']
+        
+        fig = go.Figure(data=[go.Pie(
+            labels=labels,
+            values=values,
+            hole=0.4,
+            marker_colors=colors[:len(labels)],
+            textinfo='label+percent+value',
+            textfont=dict(size=14, family='Microsoft YaHei'),
+            hovertemplate='<b>%{label}</b><br>' +
+                         '数量: %{value} 个<br>' +
+                         '占比: %{percent}<br>' +
+                         '<extra></extra>',
+            pull=[0.05] * len(labels)
+        )])
+        
+        fig.update_layout(
+            title=dict(
+                text='单词掌握度分布',
+                font=dict(size=24, family='Microsoft YaHei'),
+                x=0.5,
+                xanchor='center'
+            ),
+            annotations=[dict(
+                text=f'总计: {sum(values)} 个',
+                x=0.5, y=0.5,
+                font=dict(size=16, family='Microsoft YaHei'),
+                showarrow=False
+            )],
+            showlegend=True,
+            legend=dict(
+                font=dict(size=12, family='Microsoft YaHei'),
+                orientation='h',
+                yanchor='bottom',
+                y=-0.1,
+                xanchor='center',
+                x=0.5
+            ),
+            template='plotly_white'
+        )
+        
+        html_path = "plotly_pie_chart.html"
+        fig.write_html(html_path)
+        webbrowser.open(os.path.abspath(html_path))
+        messagebox.showinfo("成功", "交互式饼图已在浏览器中打开\n\n💡 提示：悬停查看详情，滚轮缩放")
+    
+    def create_plotly_bar_chart(self, cursor):
+        """创建 Plotly 柱状图 - 复习计划（交互式）"""
+        today = datetime.now().date()
+        dates = []
+        counts = []
+        
+        for i in range(7):
+            date = today + timedelta(days=i)
+            cursor.execute("""
+                SELECT COUNT(*) 
+                FROM user_word_progress 
+                WHERE user_id=? AND next_review_date=?
+            """, (self.current_user['id'], date))
+            count = cursor.fetchone()[0]
+            if i == 0:
+                dates.append("今天")
+            elif i == 1:
+                dates.append("明天")
+            else:
+                dates.append(f"{date.month}/{date.day}")
+            counts.append(count)
+        
+        fig = go.Figure(data=[go.Bar(
+            x=dates,
+            y=counts,
+            marker=dict(
+                color='#5470c6',
+                line=dict(color='#3b5998', width=2),
+                opacity=0.8
+            ),
+            text=counts,
+            textposition='outside',
+            textfont=dict(size=12, family='Microsoft YaHei', color='#333'),
+            hovertemplate='<b>%{x}</b><br>' +
+                         '复习单词数: %{y} 个<br>' +
+                         '<extra></extra>'
+        )])
+        
+        fig.update_layout(
+            title=dict(
+                text='未来7天复习计划',
+                font=dict(size=24, family='Microsoft YaHei'),
+                x=0.5
+            ),
+            xaxis=dict(
+                title=dict(text='日期', font=dict(size=14, family='Microsoft YaHei')),
+                tickfont=dict(size=12, family='Microsoft YaHei'),
+                gridcolor='rgba(0,0,0,0.1)'
+            ),
+            yaxis=dict(
+                title=dict(text='单词数', font=dict(size=14, family='Microsoft YaHei')),
+                tickfont=dict(size=12, family='Microsoft YaHei'),
+                gridcolor='rgba(0,0,0,0.1)',
+                zerolinecolor='rgba(0,0,0,0.2)'
+            ),
+            template='plotly_white',
+            bargap=0.3,
+            autosize=True
+        )
+        
+        fig.update_yaxes(range=[0, max(counts) * 1.2 if max(counts) > 0 else 5])
+        
+        html_path = "plotly_bar_chart.html"
+        fig.write_html(html_path)
+        webbrowser.open(os.path.abspath(html_path))
+        messagebox.showinfo("成功", "交互式柱状图已在浏览器中打开\n\n💡 提示：悬停查看详情，滚轮缩放，拖拽平移")
+    
+    def create_plotly_line_chart(self, cursor):
+        """创建 Plotly 折线图 - 学习趋势（交互式）"""
+        cursor.execute("""
+            SELECT DATE(created_at) as date, COUNT(*) as count
+            FROM user_word_progress
+            WHERE user_id=?
+            GROUP BY DATE(created_at)
+            ORDER BY date DESC
+            LIMIT 7
+        """, (self.current_user['id'],))
+        progress_data = cursor.fetchall()
+        
+        if not progress_data:
+            messagebox.showinfo("提示", "暂无数据")
+            return
+        
+        progress_data.reverse()
+        dates = [datetime.strptime(d[0], '%Y-%m-%d').strftime('%m/%d') for d in progress_data]
+        counts = [d[1] for d in progress_data]
+        
+        fig = go.Figure()
+        
+        fig.add_trace(go.Scatter(
+            x=dates,
+            y=counts,
+            mode='lines+markers+text',
+            name='新增单词',
+            line=dict(color='#5470c6', width=3),
+            marker=dict(
+                size=12,
+                color='#91cc75',
+                line=dict(color='#5470c6', width=2),
+                symbol='circle'
+            ),
+            text=counts,
+            textposition='top center',
+            textfont=dict(size=12, family='Microsoft YaHei'),
+            fill='tozeroy',
+            fillcolor='rgba(84, 112, 198, 0.2)',
+            hovertemplate='<b>日期: %{x}</b><br>' +
+                         '新增单词: %{y} 个<br>' +
+                         '<extra></extra>'
+        ))
+        
+        fig.update_layout(
+            title=dict(
+                text='最近7天学习趋势',
+                font=dict(size=24, family='Microsoft YaHei'),
+                x=0.5
+            ),
+            xaxis=dict(
+                title=dict(text='日期', font=dict(size=14, family='Microsoft YaHei')),
+                tickfont=dict(size=12, family='Microsoft YaHei'),
+                gridcolor='rgba(0,0,0,0.1)',
+                showgrid=True
+            ),
+            yaxis=dict(
+                title=dict(text='新增单词数', font=dict(size=14, family='Microsoft YaHei')),
+                tickfont=dict(size=12, family='Microsoft YaHei'),
+                gridcolor='rgba(0,0,0,0.1)',
+                zerolinecolor='rgba(0,0,0,0.2)',
+                showgrid=True
+            ),
+            template='plotly_white',
+            showlegend=True,
+            legend=dict(
+                font=dict(size=12, family='Microsoft YaHei')
+            )
+        )
+        
+        fig.update_yaxes(range=[0, max(counts) * 1.3 if max(counts) > 0 else 5])
+        
+        html_path = "plotly_line_chart.html"
+        fig.write_html(html_path)
+        webbrowser.open(os.path.abspath(html_path))
+        messagebox.showinfo("成功", "交互式折线图已在浏览器中打开\n\n💡 提示：悬停查看详情，滚轮缩放，拖拽平移")
+    
+    def create_plotly_dashboard_all(self, cursor):
+        """创建 Plotly 综合仪表盘（2x2布局，多图表联动）"""
+        fig = make_subplots(
+            rows=2, cols=2,
+            specs=[
+                [{"type": "pie"}, {"type": "xy"}],
+                [{"type": "xy"}, {"type": "table"}]
+            ],
+            subplot_titles=('掌握度分布', '未来7天复习计划', '最近7天学习趋势', '学习统计摘要'),
+            horizontal_spacing=0.1,
+            vertical_spacing=0.15
+        )
+        
+        cursor.execute("""
+            SELECT mastery_level, COUNT(*) 
+            FROM user_word_progress 
+            WHERE user_id=? 
+            GROUP BY mastery_level
+        """, (self.current_user['id'],))
+        mastery_data = cursor.fetchall()
+        
+        if mastery_data:
+            mastery_names = {0: '未学', 1: '学习中', 2: '已掌握'}
+            labels = [mastery_names.get(level, '未知') for level, _ in mastery_data]
+            values = [count for _, count in mastery_data]
+            colors = ['#ff6b6b', '#4ecdc4', '#45b7d1']
+            
+            fig.add_trace(go.Pie(
+                labels=labels,
+                values=values,
+                hole=0.4,
+                marker_colors=colors[:len(labels)],
+                textinfo='label+percent',
+                textfont=dict(size=11, family='Microsoft YaHei'),
+                hovertemplate='<b>%{label}</b><br>数量: %{value} 个<br>占比: %{percent}<extra></extra>',
+                showlegend=False
+            ), row=1, col=1)
+        
+        today = datetime.now().date()
+        dates_bar = []
+        counts_bar = []
+        
+        for i in range(7):
+            date = today + timedelta(days=i)
+            cursor.execute("""
+                SELECT COUNT(*) 
+                FROM user_word_progress 
+                WHERE user_id=? AND next_review_date=?
+            """, (self.current_user['id'], date))
+            count = cursor.fetchone()[0]
+            if i == 0:
+                dates_bar.append("今天")
+            elif i == 1:
+                dates_bar.append("明天")
+            else:
+                dates_bar.append(f"{date.month}/{date.day}")
+            counts_bar.append(count)
+        
+        fig.add_trace(go.Bar(
+            x=dates_bar,
+            y=counts_bar,
+            marker=dict(color='#5470c6', opacity=0.8),
+            text=counts_bar,
+            textposition='outside',
+            hovertemplate='<b>%{x}</b><br>复习单词数: %{y} 个<extra></extra>',
+            showlegend=False
+        ), row=1, col=2)
+        
+        cursor.execute("""
+            SELECT DATE(created_at) as date, COUNT(*) as count
+            FROM user_word_progress
+            WHERE user_id=?
+            GROUP BY DATE(created_at)
+            ORDER BY date DESC
+            LIMIT 7
+        """, (self.current_user['id'],))
+        progress_data = cursor.fetchall()
+        
+        if progress_data:
+            progress_data.reverse()
+            dates_line = [datetime.strptime(d[0], '%Y-%m-%d').strftime('%m/%d') for d in progress_data]
+            counts_line = [d[1] for d in progress_data]
+            
+            fig.add_trace(go.Scatter(
+                x=dates_line,
+                y=counts_line,
+                mode='lines+markers+text',
+                line=dict(color='#5470c6', width=3),
+                marker=dict(size=10, color='#91cc75', line=dict(color='#5470c6', width=2)),
+                text=counts_line,
+                textposition='top center',
+                fill='tozeroy',
+                fillcolor='rgba(84, 112, 198, 0.2)',
+                hovertemplate='<b>日期: %{x}</b><br>新增单词: %{y} 个<extra></extra>',
+                showlegend=False
+            ), row=2, col=1)
+        
+        cursor.execute("SELECT COUNT(*) FROM user_word_progress WHERE user_id=?", (self.current_user['id'],))
+        total = cursor.fetchone()[0]
+        
+        cursor.execute("SELECT COUNT(*) FROM user_word_progress WHERE user_id=? AND mastery_level=2", 
+                      (self.current_user['id'],))
+        mastered = cursor.fetchone()[0]
+        
+        cursor.execute("SELECT COUNT(*) FROM user_word_progress WHERE user_id=? AND mastery_level=1", 
+                      (self.current_user['id'],))
+        learning = cursor.fetchone()[0]
+        
+        cursor.execute("SELECT COUNT(*) FROM user_word_progress WHERE user_id=? AND mastery_level=0", 
+                      (self.current_user['id'],))
+        not_started = cursor.fetchone()[0]
+        
+        today_count = sum(counts_bar)
+        mastery_rate = (mastered / total * 100) if total > 0 else 0
+        
+        table_data = [
+            ['统计项', '数值'],
+            ['总单词数', f'{total} 个'],
+            ['已掌握', f'{mastered} 个'],
+            ['学习中', f'{learning} 个'],
+            ['未开始', f'{not_started} 个'],
+            ['今日待复习', f'{today_count} 个'],
+            ['掌握率', f'{mastery_rate:.1f}%']
+        ]
+        
+        fig.add_trace(go.Table(
+            header=dict(
+                values=table_data[0],
+                fill_color='#5470c6',
+                font=dict(color='white', size=13, family='Microsoft YaHei'),
+                align='center',
+                height=35
+            ),
+            cells=dict(
+                values=[list(row) for row in zip(*table_data[1:])],
+                fill_color=[['#f8f9fa', '#ffffff'] * 10],
+                font=dict(size=12, family='Microsoft YaHei'),
+                align=['left', 'center'],
+                height=30
+            )
+        ), row=2, col=2)
+        
+        fig.update_layout(
+            title=dict(
+                text='📚 学习数据分析仪表盘',
+                font=dict(size=28, family='Microsoft YaHei', color='#333'),
+                x=0.5,
+                y=0.98
+            ),
+            template='plotly_white',
+            height=800,
+            showlegend=False
+        )
+        
+        fig.update_xaxes(
+            tickfont=dict(family='Microsoft YaHei', size=10),
+            gridcolor='rgba(0,0,0,0.05)'
+        )
+        fig.update_yaxes(
+            tickfont=dict(family='Microsoft YaHei', size=10),
+            gridcolor='rgba(0,0,0,0.05)'
+        )
+        
+        for annotation in fig['layout']['annotations']:
+            annotation['font'] = dict(size=14, family='Microsoft YaHei', color='#555')
+        
+        html_path = "plotly_dashboard.html"
+        fig.write_html(html_path)
+        webbrowser.open(os.path.abspath(html_path))
+        messagebox.showinfo("成功", "综合仪表盘已在浏览器中打开\n\n💡 功能：\n• 悬停查看各图表详情\n• 滚轮缩放查看细节\n• 工具栏支持导出图片")
 
     def create_echarts_dashboard(self, parent, cursor):
         """创建嵌入式图表仪表板"""
@@ -1538,17 +1990,28 @@ if __name__ == "__main__":
     
     print("\n" + "="*70)
     print("  英语词汇学习系统 - 高清版")
-    print("  高 DPI 支持 | ECharts 图表 | 优美界面")
+    print("  高 DPI 支持 | Plotly 交互式图表 | 优美界面")
     print("="*70)
     
-    if not ECHARTS_AVAILABLE:
-        print("\n  提示：未安装 pyecharts，将使用 matplotlib 备用方案")
-        print("  安装命令: pip install pyecharts")
-        print("  ECharts 图表更加精美，强烈推荐安装！")
+    if PLOTLY_AVAILABLE:
+        print("\n  ✅ Plotly 已安装 - 支持交互式缩放和悬停详情")
+        print("  💡 图表将在浏览器中打开，支持：")
+        print("     • 鼠标悬停查看详细数据")
+        print("     • 滚轮缩放查看细节")
+        print("     • 拖拽平移浏览数据")
+        print("     • 一键导出为图片")
+    else:
+        print("\n  提示：未安装 plotly，将尝试使用 pyecharts")
+        print("  安装命令: pip install plotly")
+        print("  Plotly 提供更好的交互式体验，强烈推荐安装！")
+        
+        if not ECHARTS_AVAILABLE:
+            print("\n  提示：未安装 pyecharts，将使用 matplotlib 备用方案")
+            print("  安装命令: pip install pyecharts")
     
-    if not MATPLOTLIB_AVAILABLE and not ECHARTS_AVAILABLE:
+    if not PLOTLY_AVAILABLE and not ECHARTS_AVAILABLE and not MATPLOTLIB_AVAILABLE:
         print("\n  警告：未安装任何图表库，图表功能不可用")
-        print("  安装命令: pip install pyecharts matplotlib")
+        print("  安装命令: pip install plotly pyecharts matplotlib")
     
     if not TTS_AVAILABLE:
         print("\n  提示：未安装 pyttsx3，语音功能不可用")
